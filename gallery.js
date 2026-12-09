@@ -3,9 +3,10 @@
   const $ = s => document.querySelector(s);
   const home = $('#collection'), project = $('#project'), grid = $('#grid'), index = $('#index');
   const types = [...new Set(works.map(w => w.type))];
-  const tints = ['#f3e6a1','#b9ccdb','#e7bda7','#c7d3b4','#d5c4de','#f0ce85'];
+  const pageSize = 7;
+  const captions = {sports:'Field Day',windows:'Window Study',tea:'Tea Studies',mild:'Mild Habitat',canton:'Canton Notes',redfruit:'Interface',park:'In the Park',expressions:'Expressions',tote:'Woven Tote',comics:'Bird Stories',stamps:'Stamp Set','magnet-shop':'City Magnets',beauty:'Beauty Study',visual:'Visual Studies'};
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-  let filter = '', page = 0, active = null, origin = null, homeScroll = 0, timer;
+  let filter = '', page = 0, active = null, queued = null, homeScroll = 0, timer;
   function el(tag, cls, txt) {
     const e = document.createElement(tag);
     if (cls) e.className = cls;
@@ -18,30 +19,27 @@
     return b;
   }
   function photo(src, cls, alt) {
-    const img = el('img', cls); img.src = src; img.alt = alt; img.decoding = 'async';
+    const img = el('img', cls); img.src = src; img.alt = alt; img.decoding = 'auto';
     return img;
   }
-  function filtered() { return filter ? works.filter(w => w.type === filter) : works; }
-  function openWork(work, reveal = true) {
-    if (active || !work) return;
+  function openWork(work) {
+    if (!work || active) return;
     if (index.open) index.close();
-    if (!home.hidden) homeScroll = window.scrollY;
-    const group = filtered();
-    if (!group.includes(work)) filter = '';
-    page = Math.floor(filtered().indexOf(work) / 6);
-    render();
-    origin = document.getElementById('lid-' + work.id);
+    const targetPage = Math.floor(works.indexOf(work) / pageSize);
+    if (page !== targetPage) { page = targetPage; render(); }
+    homeScroll = window.scrollY;
+    const lid = document.getElementById('lid-' + work.id);
     active = work;
-    if (reveal) {
-      origin.scrollIntoView({block:'nearest', behavior:'instant'});
-      origin.parentElement.classList.add('open');
-      origin.setAttribute('aria-expanded','true');
-    }
-    $('#live').textContent = '正在打开' + work.title;
+    lid.scrollIntoView({block:'nearest',behavior:'instant'});
+    lid.parentElement.classList.add('open');
+    lid.setAttribute('aria-expanded','true');
+    $('#stage').classList.add('revealing');
+    $('#hint').textContent = '正在打开《'+work.title+'》';
+    $('#live').textContent = $('#hint').textContent;
     timer = setTimeout(() => {
       history.pushState({paper:true},'', '#work-' + work.id);
       showDetail(work);
-    }, reveal && !reduced.matches ? 680 : 0);
+    }, reduced.matches ? 0 : 2050);
   }
   function showDetail(work) {
     active = work;
@@ -68,75 +66,98 @@
   function route() {
     clearTimeout(timer);
     const match = works.find(w => location.hash === '#work-'+w.id);
-    if (match) { showDetail(match); return; }
+    if (match) {
+      page = Math.floor(works.indexOf(match) / pageSize);
+      render(); showDetail(match); return;
+    }
     const previous = active;
     home.hidden = false; project.hidden = true; active = null;
     document.title = '纸间盲盒 · 高湘雁平面作品集';
+    $('#stage').classList.remove('revealing');
+    $('#hint').textContent = '轻点一扇纸窗，揭开里面的作品。';
+    grid.querySelectorAll('.open').forEach(slot => {
+      slot.classList.remove('open');
+      slot.querySelector('.lid').setAttribute('aria-expanded','false');
+    });
     if (previous) {
-      const lid = document.getElementById('lid-'+previous.id);
-      if (lid) {
-        lid.parentElement.classList.add('open');
-        void lid.offsetWidth;
-        lid.parentElement.classList.remove('open');
-        lid.setAttribute('aria-expanded','false');
-        lid.focus({preventScroll:true});
-      }
-      scrollTo(0,homeScroll);
-      $('#live').textContent = '已合上盲盒';
+      document.getElementById('lid-'+previous.id)?.focus({preventScroll:true});
+      scrollTo(0,homeScroll); $('#live').textContent = '已合上纸窗';
     }
+    if (queued) { const next = queued; queued = null; openWork(next); }
   }
   function back() {
     if (history.state?.paper) history.back();
     else { history.replaceState(null,'',location.pathname+location.search); route(); }
   }
+  function door(w) {
+    const slot = el('div','slot');
+    const inside = el('div','inside');
+    inside.setAttribute('aria-hidden','true');
+    const spread = el('span','spread');
+    const first = photo(w.groups[0].pieces[0],'print-main','');
+    first.loading = 'lazy'; spread.append(first);
+    const other = w.groups[1]?.pieces[0] || w.groups[0].pieces[1];
+    if (other) {
+      const inset = photo(other,'print-inset',''); inset.loading = 'lazy'; spread.append(inset);
+    }
+    inside.append(spread, el('strong','',w.title));
+    const lid = button('lid','',() => openWork(w));
+    lid.id = 'lid-'+w.id; lid.setAttribute('aria-label','打开'+w.type+'作品《'+w.title+'》');
+    lid.setAttribute('aria-expanded','false');
+    const front = el('span','front'), decal = el('span','decal');
+    decal.append(photo(w.id === 'mild' ? 'art/mild-cut.webp' : w.cover,'',''));
+    front.append(el('span','type',w.type),decal);
+    lid.append(front,el('span','reverse'));
+    slot.append(inside,lid); return slot;
+  }
   function render() {
-    const group = filtered(), total = Math.ceil(group.length/6);
+    const group = works.slice(page*pageSize,(page+1)*pageSize);
+    grid.replaceChildren(...group.map(door));
+    const samples = [1,2,4,5].map(i => {
+      const w = group[i], card = button('sample','',() => openWork(w));
+      card.setAttribute('aria-label','从小样打开《'+w.title+'》');
+      card.append(el('em','',captions[w.id]),photo(w.cover,'',''),el('span','',w.title));
+      return card;
+    });
+    $('#samples').replaceChildren(...samples);
+    const total = Math.ceil(works.length / pageSize);
+    const controls = Array.from({length:total},(_,i) => {
+      const b = button('', ['第一盒','第二盒'][i] || '第 '+(i+1)+' 盒',() => {
+        if (active || page === i) return;
+        page = i; render(); $('#pages [aria-pressed="true"]').focus({preventScroll:true});
+      });
+      b.setAttribute('aria-pressed',String(page===i)); return b;
+    });
+    $('#pages').replaceChildren(...controls);
+  }
+  function renderIndex() {
     $('#filters').replaceChildren(...['',...types].map(type => {
       const b = button('',type || '全部作品',() => {
-        if (active) return;
-        filter = type; page = 0; render();
-        $('#filters').querySelector('[aria-pressed="true"]').focus({preventScroll:true});
+        filter = type; renderIndex(); $('#filters [aria-pressed="true"]').focus();
       });
       b.setAttribute('aria-pressed',String(filter===type)); return b;
     }));
-    grid.replaceChildren(...group.slice(page*6,page*6+6).map((w,i) => {
-      const slot = el('div','slot'), lid = button('lid','',() => openWork(w));
-      slot.style.setProperty('--tint',tints[i%tints.length]);
-      if(w.position) slot.style.setProperty('--pos',w.position);
-      lid.id = 'lid-'+w.id; lid.setAttribute('aria-label','打开'+w.type+'作品《'+w.title+'》');
-      lid.setAttribute('aria-expanded','false');
-      const caption = el('span','caption'); caption.append(el('span','work-title',w.title),el('i','peel'));
-      lid.append(photo(w.cover,'cover',''),el('span','type',w.type),caption);
-      slot.append(photo(w.cover,'inner-art',''),lid);
-      return slot;
-    }));
-    $('#case-count').textContent = group.length+' 件作品  /  第 '+(page+1)+' 层';
-    const nav = $('#pages'); nav.replaceChildren();
-    if (total > 1) {
-      const turn = delta => {
-        if (active) return; page += delta; render();
-        $('.case-top').scrollIntoView({block:'start',behavior:'instant'});
-        (delta > 0 ? grid.querySelector('button') : $('#pages button')).focus({preventScroll:true});
-      };
-      const prev = button('','上一层',() => turn(-1)), next = button('','下一层',() => turn(1));
-      prev.disabled = page === 0; next.disabled = page === total-1;
-      nav.append(prev,el('span','',(page+1)+' / '+total),next);
-    }
-  }
-  types.forEach(type => {
-    const section = el('section','index-group'); section.append(el('h3','',type));
-    works.filter(w=>w.type===type).forEach(w => {
-      const b = button('index-item','',() => { if(active && !project.hidden) {index.close(); history.replaceState(history.state,'','#work-'+w.id); showDetail(w);} else openWork(w); });
-      const img = photo(w.cover,'',''); img.loading = 'lazy'; b.append(img,el('span','',w.title)); section.append(b);
+    const groups = types.filter(t => !filter || filter===t).map(type => {
+      const section = el('section','index-group'); section.append(el('h3','',type));
+      works.filter(w=>w.type===type).forEach(w => {
+        const b = button('index-item','',() => {
+          index.close();
+          if (!project.hidden) { if(w!==active) { queued = w; back(); } }
+          else openWork(w);
+        });
+        const img = photo(w.cover,'',''); img.loading = 'lazy';
+        b.append(img,el('span','',w.title)); section.append(b);
+      });
+      return section;
     });
-    $('#index-items').append(section);
-  });
-  $('#surprise').onclick = () => { const group = filtered(); openWork(group[Math.floor(Math.random()*group.length)]); };
+    $('#index-items').replaceChildren(...groups);
+  }
+  $('#surprise').onclick = () => openWork(works[Math.floor(Math.random()*works.length)]);
   $('#index-open').onclick = () => { if (!active || !project.hidden) index.showModal(); };
   $('#index-close').onclick = () => index.close();
   index.onclick = e => { if(e.target===index && (e.clientX<index.getBoundingClientRect().left || e.clientX>index.getBoundingClientRect().right || e.clientY<index.getBoundingClientRect().top || e.clientY>index.getBoundingClientRect().bottom)) index.close(); };
   document.querySelectorAll('.back').forEach(b => b.onclick = back);
   addEventListener('keydown',e=>{if(e.key==='Escape' && !project.hidden && !index.open) back();});
   addEventListener('hashchange',route);
-  render(); route();
+  renderIndex(); render(); route();
 })();
